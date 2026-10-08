@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=NeoTerm
+GenericName=Terminal Emulator
+Comment=Use the command line
+Exec=neo-terminal
+Icon=org.neo.Terminal
+Terminal=false
+Categories=System;TerminalEmulator;Utility;
+Keywords=shell;prompt;command;commandline;cmd;
+StartupNotify=true
+StartupWMClass=org.neo.Terminal
