@@ -2,7 +2,7 @@
 
 A GPU-drawn terminal using `alacritty_terminal` for emulation and the pty: 256 and true colour, bold, underline, inverse, wide characters, scrollback, mouse selection, copy and paste, bracketed paste and window titles.
 
-Part of [Neo](https://github.com/neo-desk/toolkit), whose toolkit and shared parts it takes at the tag named in `Cargo.toml`.
+Part of [Neo](https://github.com/neo-desk/toolkit), whose toolkit and shared parts it takes at the revision named in `Cargo.toml`.
 
 ```sh
 cargo run                         # run it from here
