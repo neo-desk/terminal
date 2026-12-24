@@ -1,6 +1,6 @@
 # NeoTerm
 
-A GPU-drawn terminal using `alacritty_terminal` for emulation and the pty: 256 and true colour, bold, underline, inverse, wide characters, scrollback, mouse selection, copy and paste, bracketed paste and window titles.
+A GPU-drawn terminal using `alacritty_terminal` for emulation and the pty: 256 and true colour, bold, underline, inverse, wide characters, scrollback, mouse selection, copy and paste, bracketed paste and window titles. **Shell** in the menu bar opens any of the shells this computer has in place of the one running: on Windows PowerShell, the Command Prompt, Git Bash and each Linux there is under WSL, and elsewhere those listed in `/etc/shells`.
 
 Part of [Neo](https://github.com/neo-desk/toolkit), whose toolkit and shared parts it takes at the revision named in `Cargo.toml`.
 
