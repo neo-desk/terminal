@@ -12,11 +12,13 @@
 // Release builds on Windows open no console window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod shells;
+
 use std::path::PathBuf;
 
 use neo::frp::{Behavior, Mut};
 use neo::prelude::*;
-use neo::{Inputs, Outputs, Reactive, Size};
+use neo::{Image, Inputs, Outputs, Reactive, Size};
 use neo_desktop::control::Commands;
 use neo_desktop::fs::home_dir;
 use neo_desktop::reactive::Shared;
@@ -28,6 +30,10 @@ use serde_json::json;
 enum Msg {
     /// Something that happened in the terminal.
     Term(TermMsg),
+    /// The shells found on this computer.
+    Shells(Vec<Found>),
+    /// Run this one of them in place of what is running.
+    Run(usize),
     /// The Settings entry and panel every Neo app has.
     Desktop(DesktopMsg),
 }
@@ -45,15 +51,60 @@ fn commands() -> Commands<Msg> {
         .desktop(Msg::Desktop)
 }
 
+/// A shell this computer has, with its icon where it has one.
+type Found = (shells::Kind, Option<Image>);
+
+/// The shells there are, and which of them is running.
+struct Choice {
+    /// Those found on this computer, once they have been looked for.
+    found: Vec<Found>,
+    /// What the one running is called.
+    running: String,
+    /// Whether a choice of shell is written down: not when one is given to run.
+    keeps: bool,
+}
+
+impl Choice {
+    /// Beside File, the shell that is running: its menu lists the others.
+    /// The system's menu bar on macOS calls it Shell, as every app's menu
+    /// there keeps its name.
+    fn menus(&self) -> Vec<Menu<Msg>> {
+        let mut shells = Menu::new(if cfg!(target_os = "macos") { "Shell".to_owned() } else { self.running.clone() });
+        if self.found.is_empty() {
+            shells = shells.push(MenuEntry::disabled("Looking for shells…"));
+        }
+        for (i, (kind, picture)) in self.found.iter().enumerate() {
+            let entry = MenuEntry::new(kind.name.clone(), Msg::Run(i));
+            shells = shells.push(match picture {
+                Some(picture) => entry.icon(picture.clone()),
+                None => entry,
+            });
+        }
+        vec![Menu::new("File").push(MenuEntry::new("New Session", Msg::Term(TermMsg::Restart))), shells]
+    }
+}
+
+/// The shells on this computer, each with its icon.
+fn look_for_shells() -> Vec<Found> {
+    shells::found().into_iter().map(|kind| (shells::icon(&kind), kind)).map(|(icon, kind)| (kind, icon)).collect()
+}
+
 /// NeoTerm, as it starts.
 struct Terminal {
     desktop: Desktop,
     shell: Shell,
+    choice: Choice,
 }
 
 impl Terminal {
+    /// A terminal in `cwd`, running `program` or else the shell chosen
+    /// last, or else the user's own.
     fn new(cwd: PathBuf, program: Option<Program>) -> Self {
-        Self { desktop: Desktop::load(), shell: Shell::new(cwd, program) }
+        let keeps = program.is_none() && !cfg!(test);
+        let chosen = if keeps { shells::chosen(&neo_desktop::config::File::app("neo-terminal")) } else { None };
+        let running = chosen.as_ref().map_or_else(shells::default_name, |k| k.name.clone());
+        let program = program.or_else(|| chosen.map(|k| Program::new(k.program, k.args)));
+        Self { desktop: Desktop::load(), shell: Shell::new(cwd, program), choice: Choice { found: vec![], running, keeps } }
     }
 }
 
@@ -64,6 +115,7 @@ struct Running {
     /// what the terminal says happened.
     shell: Mut<Shell>,
     title: Behavior<String>,
+    choice: Mut<Choice>,
     shared: Shared<Msg>,
 }
 
@@ -74,6 +126,27 @@ impl Reactive for Terminal {
     fn build(self, io: Inputs<Msg>) -> (Outputs<Msg>, Running) {
         let shared = Shared::with(&io, self.desktop, commands(), io.ui.filter_map(|m| if let Msg::Desktop(d) = m { Some(d) } else { None }));
         let term = io.ui.filter_map(|m| if let Msg::Term(t) = m { Some(t) } else { None });
+
+        // Looking for shells can take a moment; the terminal does not wait for it.
+        io.started
+            .listen(|proxy| {
+                std::thread::spawn(move || proxy.send(Msg::Shells(look_for_shells())));
+            })
+            .forever();
+        let choice = Mut::new(self.choice);
+        choice.on(&io.ui.filter_map(|m| if let Msg::Shells(found) = m { Some(found) } else { None }), |c, found| {
+            c.found = found;
+            true
+        });
+        // The shell chosen from the menu, if it is one of those there.
+        let chosen = io.ui.filter_map(|m| if let Msg::Run(i) = m { Some(i) } else { None }).snapshot(&choice.map(|c| c.found.clone()), |i, found| found.get(i).map(|(kind, _)| kind.clone())).filter_map(|kind| kind);
+        choice.on(&chosen, |c, kind| {
+            if c.keeps {
+                let _ = shells::keep(&kind);
+            }
+            c.running = kind.name;
+            true
+        });
 
         // The shell starts with the app, and says what happens in it from
         // the pty's thread, through the proxy, as the app's own messages.
@@ -89,14 +162,21 @@ impl Reactive for Terminal {
             .on(&term, |s, m| {
                 s.update(m);
                 true
+            })
+            .on(&chosen, |s, kind| {
+                s.run(Some(Program::new(kind.program, kind.args)));
+                s.focus();
+                true
             });
 
         // The title is what the program last set, until a new shell starts.
-        let titles = term.filter_map(|m| match m {
-            TermMsg::Title(t) => Some(t),
-            TermMsg::Restart => Some(None),
-            _ => None,
-        });
+        let titles = term
+            .filter_map(|m| match m {
+                TermMsg::Title(t) => Some(t),
+                TermMsg::Restart => Some(None),
+                _ => None,
+            })
+            .merge(&chosen.map(|_| None));
         let title = titles.hold(None).map(|t| t.filter(|t| !t.is_empty()).unwrap_or_else(|| "NeoTerm".into()));
 
         // What happened, for `neo watch` and hooks.
@@ -106,16 +186,17 @@ impl Reactive for Terminal {
         shared.emit(&exited, "exited", |code| json!({ "code": code }));
         // A restart is said to have happened once the new shell is there:
         // in the moment after it was asked for, if it is running.
-        let restarted = term.filter(|m| matches!(m, TermMsg::Restart)).delay().snapshot(&shell.map(|s| s.running().then(|| s.cwd.display().to_string())), |_, path| path);
+        let restarted = term.filter(|m| matches!(m, TermMsg::Restart)).map(|_| ()).merge(&chosen.map(|_| ())).delay().snapshot(&shell.map(|s| s.running().then(|| s.cwd.display().to_string())), |_, path| path);
         shared.emit(&restarted.filter_map(|path| path), "restarted", |path| json!({ "path": path }));
 
         let content = shell.map(|s| s.view(Msg::Term));
         let mut out = Outputs::new(shared.with_settings(&content, "NeoTerm Settings", Msg::Desktop));
         out.title = title.clone();
+        out.menus = choice.map(Choice::menus);
         out.window = WindowSettings { size: Size::new(900.0, 580.0), min_size: Some(Size::new(360.0, 200.0)), app_id: Some("org.neo.Terminal".into()), ..Default::default() };
         out.on_key = shared.on_key(|_| None);
         shared.dress(&mut out, &io, Msg::Desktop);
-        (out, Running { shell, title, shared })
+        (out, Running { shell, title, choice, shared })
     }
 }
 
@@ -192,7 +273,7 @@ mod tests {
     /// A terminal running a program that only waits, so nothing it prints
     /// gets in the way.
     fn waiting() -> neo::testing::ReactiveHarness<Terminal> {
-        let program = Program::new("/bin/sh".into(), vec!["-c".into(), "sleep 5".into()]);
+        let program = if cfg!(windows) { Program::new("cmd.exe".into(), vec![]) } else { Program::new("/bin/sh".into(), vec!["-c".into(), "sleep 5".into()]) };
         harness(Terminal::new(std::env::temp_dir(), Some(program)))
     }
 
@@ -210,6 +291,31 @@ mod tests {
         h.app_mut().send(Msg::Term(TermMsg::Restart));
         assert_eq!(title(&h), "NeoTerm");
         assert!(h.app().handle().shell.with(|s| s.running()));
+    }
+
+    #[test]
+    fn the_shells_are_in_a_menu_beside_file_and_choosing_one_runs_it() {
+        let mut h = waiting();
+        let found = look_for_shells();
+        assert!(!found.is_empty());
+        if cfg!(windows) {
+            assert!(found.iter().all(|(_, icon)| icon.is_some()), "every shell on Windows has an icon of its own");
+        }
+        h.app_mut().send(Msg::Shells(found.clone()));
+        let menus = h.app().handle().choice.with(Choice::menus);
+        assert_eq!((menus[0].title.as_str(), menus[1].entries.len()), ("File", found.len()), "one entry to a shell, after File");
+        assert_eq!(menus[1].entries.iter().map(|e| e.icon.is_some()).collect::<Vec<_>>(), found.iter().map(|(_, icon)| icon.is_some()).collect::<Vec<_>>());
+        // Choosing one names the menu after it, and the title is its own
+        // again. Nothing is written down: this terminal was given what to run.
+        h.app_mut().send(Msg::Term(TermMsg::Title(Some("vim".into()))));
+        let last = found.len() - 1;
+        h.app_mut().send(Msg::Run(last));
+        assert_eq!(h.app().handle().choice.with(|c| c.running.clone()), found[last].0.name);
+        assert_eq!(h.app().handle().title.sample(), "NeoTerm");
+        assert!(h.app().handle().shell.with(|s| s.running()));
+        // One that is not there is not run.
+        h.app_mut().send(Msg::Run(found.len()));
+        assert_eq!(h.app().handle().choice.with(|c| c.running.clone()), found[last].0.name);
     }
 
     #[test]
