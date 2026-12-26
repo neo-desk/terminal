@@ -1,0 +1,26 @@
+# Throwaway: tries the restart warning on GitHub's Windows machine.
+name: wintest
+on:
+  push:
+    branches: [claude/restart-warning-wintest]
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Tests
+        run: cargo test
+      - name: Build NeoTerm and the neo command
+        run: |
+          cargo build
+          cargo install --git https://github.com/neo-desk/toolkit --rev 11ebed120f4e82fbf4941c27d922ab54e21523de neo-cli --locked --root "$env:RUNNER_TEMP\neo"
+      - name: Try it
+        shell: pwsh
+        run: ./wintest.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wintest
+          path: ${{ runner.temp }}/shots
