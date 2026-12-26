@@ -112,7 +112,11 @@ pub fn windows_running_in(app: u32, table: &[WinProc]) -> bool {
         if p.parent != app && p.console && !SHELLS.contains(&p.name.to_ascii_lowercase().as_str()) {
             return true;
         }
-        next.extend(table.iter().filter(|c| born_of(c, p)));
+        // Not below a window program the shell opened: what it runs is
+        // its own, and a restart leaves it alone.
+        if p.console {
+            next.extend(table.iter().filter(|c| born_of(c, p)));
+        }
     }
     false
 }
@@ -404,6 +408,7 @@ mod tests {
         assert!(!with(vec![win(30, 20, "cmd.exe", true)]), "another shell, at its prompt");
         assert!(!with(vec![win(30, 20, "bash.exe", true), win(31, 30, "bash.exe", true)]), "Git's bash, which starts the real one");
         assert!(!with(vec![win(50, 99, "ping.exe", true)]), "someone else's");
+        assert!(!with(vec![win(30, 20, "Code.exe", false), win(31, 30, "git.exe", true)]), "what a window program it opened runs, which a restart leaves alone");
         let mut stranger = win(30, 20, "ping.exe", true);
         stranger.started = 5;
         assert!(!with(vec![stranger]), "started before the shell: its parent was another process that had the same number");
