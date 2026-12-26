@@ -1600,7 +1600,7 @@ dependencies = [
 [[package]]
 name = "neo"
 version = "0.1.9"
-source = "git+https://github.com/neo-desk/toolkit?rev=11ebed120f4e82fbf4941c27d922ab54e21523de#11ebed120f4e82fbf4941c27d922ab54e21523de"
+source = "git+https://github.com/neo-desk/toolkit?rev=adb675f5306ded3308ace9ec6558b8d295fdb1bd#adb675f5306ded3308ace9ec6558b8d295fdb1bd"
 dependencies = [
  "armature",
  "armature-render",
@@ -1610,7 +1610,7 @@ dependencies = [
 [[package]]
 name = "neo-desktop"
 version = "0.1.9"
-source = "git+https://github.com/neo-desk/toolkit?rev=11ebed120f4e82fbf4941c27d922ab54e21523de#11ebed120f4e82fbf4941c27d922ab54e21523de"
+source = "git+https://github.com/neo-desk/toolkit?rev=adb675f5306ded3308ace9ec6558b8d295fdb1bd#adb675f5306ded3308ace9ec6558b8d295fdb1bd"
 dependencies = [
  "chrono",
  "flate2",
@@ -1628,7 +1628,7 @@ dependencies = [
 [[package]]
 name = "neo-term"
 version = "0.1.9"
-source = "git+https://github.com/neo-desk/toolkit?rev=11ebed120f4e82fbf4941c27d922ab54e21523de#11ebed120f4e82fbf4941c27d922ab54e21523de"
+source = "git+https://github.com/neo-desk/toolkit?rev=adb675f5306ded3308ace9ec6558b8d295fdb1bd#adb675f5306ded3308ace9ec6558b8d295fdb1bd"
 dependencies = [
  "alacritty_terminal",
  "neo",
@@ -1649,7 +1649,7 @@ dependencies = [
 [[package]]
 name = "neo-theme"
 version = "0.1.9"
-source = "git+https://github.com/neo-desk/toolkit?rev=11ebed120f4e82fbf4941c27d922ab54e21523de#11ebed120f4e82fbf4941c27d922ab54e21523de"
+source = "git+https://github.com/neo-desk/toolkit?rev=adb675f5306ded3308ace9ec6558b8d295fdb1bd#adb675f5306ded3308ace9ec6558b8d295fdb1bd"
 dependencies = [
  "armature-render",
 ]
@@ -1657,7 +1657,7 @@ dependencies = [
 [[package]]
 name = "neo-xtask"
 version = "0.1.9"
-source = "git+https://github.com/neo-desk/toolkit?rev=11ebed120f4e82fbf4941c27d922ab54e21523de#11ebed120f4e82fbf4941c27d922ab54e21523de"
+source = "git+https://github.com/neo-desk/toolkit?rev=adb675f5306ded3308ace9ec6558b8d295fdb1bd#adb675f5306ded3308ace9ec6558b8d295fdb1bd"
 dependencies = [
  "armature-render",
  "neo-desktop",
