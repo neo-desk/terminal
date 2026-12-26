@@ -6,6 +6,7 @@ $warning = Join-Path $state 'neo-terminal.warning'
 $waiting = Join-Path $state 'neo-terminal.waiting'
 $shots = Join-Path $env:RUNNER_TEMP 'shots'
 New-Item -ItemType Directory -Force $shots | Out-Null
+New-Item -ItemType Directory -Force .\wintest-shots | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 function Shot($name) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -20,9 +21,13 @@ function Check($what, $ok) {
 }
 function Says { if (Test-Path $warning) { (Get-Content $warning -Raw).Trim() } else { $null } }
 function Terms { @(Get-Process neo-terminal -ErrorAction SilentlyContinue) }
-function Type($text) { & $neo run terminal.type "$text`r" }
+function TypeIn($text) { & $neo run terminal.type "$text`r" }
 function Tree {
-  Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'neo-terminal|powershell|pwsh|conhost|OpenConsole|ping|notepad|cmd' } | Format-Table ProcessId, ParentProcessId, Name -AutoSize | Out-String | Write-Host
+  $all = @(Get-CimInstance Win32_Process)
+  $ids = @((Terms).Id)
+  $grew = $true
+  while ($grew) { $grew = $false; foreach ($p in $all) { if ($ids -contains $p.ParentProcessId -and -not ($ids -contains $p.ProcessId)) { $ids += $p.ProcessId; $grew = $true } } }
+  $all | Where-Object { $ids -contains $_.ProcessId } | Format-Table ProcessId, ParentProcessId, Name, CreationDate -AutoSize | Out-String | Write-Host
 }
 
 Start-Process .\target\debug\neo-terminal.exe
@@ -33,7 +38,7 @@ Tree
 Shot '1-at-prompt'
 Check "at the prompt it warns of a restart: $(Says)" ((Says) -like 'On Windows, NeoTerm*')
 
-Type 'ping -n 45 127.0.0.1'
+TypeIn 'ping -n 45 127.0.0.1'
 Start-Sleep 6
 Tree
 Shot '2-ping-running'
@@ -56,22 +61,24 @@ $second = Terms
 Check "NeoToolbox's restart, after its own warning, restarts it at once" ($second.Count -ge 1 -and -not ($second.Id -contains $first[0].Id))
 Shot '3b-restarted'
 
-Type 'notepad'
+TypeIn 'notepad'
 Start-Sleep 8
 Tree
 Check "a window program it opened does not hold a restart, so it warns: $(Says)" ((Says) -like 'On Windows, NeoTerm*')
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 
-Type 'cmd /c "ping -n 20 127.0.0.1 > nul"'
+TypeIn 'cmd /c "ping -n 20 127.0.0.1 > nul"'
 Start-Sleep 6
 Check "a program started through cmd is seen" ($null -eq (Says))
 Start-Sleep 20
 Check "and when it ends the warning is back" ((Says) -like 'On Windows, NeoTerm*')
 
-Type 'Start-Sleep 30'
+TypeIn 'Start-Sleep 30'
 Start-Sleep 6
 Shot '4-start-sleep'
 Check "PowerShell's own Start-Sleep can't be seen, so it warns (known limit): $(Says)" ((Says) -like 'On Windows, NeoTerm*')
 
 Terms | Stop-Process -Force
+# Pictures go on a branch of their own, since artifacts can't be fetched from where they are read.
+Copy-Item $shots\*.png .\wintest-shots\ -ErrorAction SilentlyContinue
 if ($fails -gt 0) { throw "$fails checks failed" }
