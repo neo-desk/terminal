@@ -12,6 +12,7 @@
 // Release builds on Windows open no console window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod jobs;
 mod shells;
 
 use std::path::PathBuf;
@@ -49,6 +50,14 @@ fn commands() -> Commands<Msg> {
         .event("exited", "code", "The shell ended, with its exit code if it gave one.")
         .event("restarted", "path", "A new shell was started, in the folder at path.")
         .desktop(Msg::Desktop)
+}
+
+/// What a restart waits for, if anything: a command running in the
+/// terminal, which restarting would cut short. A shell waiting at its
+/// prompt does not hold a restart, or the terminal could never be
+/// restarted while it is open. `children` are NeoTerm's own processes.
+fn restart_hold(shell_running: bool, children: &[jobs::Proc]) -> Option<&'static str> {
+    (shell_running && jobs::running_in(children)).then_some("the command running in the terminal finishes")
 }
 
 /// A shell this computer has, with its icon where it has one.
@@ -189,6 +198,13 @@ impl Reactive for Terminal {
         let restarted = term.filter(|m| matches!(m, TermMsg::Restart)).map(|_| ()).merge(&chosen.map(|_| ())).delay().snapshot(&shell.map(|s| s.running().then(|| s.cwd.display().to_string())), |_, path| path);
         shared.emit(&restarted.filter_map(|path| path), "restarted", |path| json!({ "path": path }));
 
+        // A restart from NeoToolbox, or after an update, waits while a
+        // command runs in the terminal; looked at as often as the settings.
+        {
+            let shell = shell.clone();
+            shared.poll.listen(move |()| neo_desktop::update::hold_restart(restart_hold(shell.with(Shell::running), &jobs::children()))).forever();
+        }
+
         let content = shell.map(|s| s.view(Msg::Term));
         let mut out = Outputs::new(shared.with_settings(&content, "NeoTerm Settings", Msg::Desktop));
         out.title = title.clone();
@@ -316,6 +332,39 @@ mod tests {
         // One that is not there is not run.
         h.app_mut().send(Msg::Run(found.len()));
         assert_eq!(h.app().handle().choice.with(|c| c.running.clone()), found[last].0.name);
+    }
+
+    #[test]
+    fn a_restart_waits_while_a_command_runs_in_the_terminal() {
+        let shell = |foreground| jobs::Proc { pid: 40, group: 40, session_leader: true, foreground: Some(foreground), prompt: 40 };
+        assert_eq!(restart_hold(true, &[shell(40)]), None, "a shell at its prompt does not hold a restart");
+        assert_eq!(restart_hold(true, &[shell(41)]), Some("the command running in the terminal finishes"));
+        assert_eq!(restart_hold(true, &[]), None);
+        assert_eq!(restart_hold(false, &[shell(41)]), None, "nothing is running once the shell has ended");
+    }
+
+    /// A real shell, with job control, running a real command: it is seen
+    /// running, and seen ending.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_command_typed_into_the_shell_is_seen_running_until_it_ends() {
+        use std::time::{Duration, Instant};
+        let until = |what: &str, want: bool, within: Duration| {
+            let start = Instant::now();
+            while jobs::command_running() != want {
+                assert!(start.elapsed() < within, "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let mut h = harness(Terminal::new(std::env::temp_dir(), Some(Program::new("/bin/sh".into(), vec!["-i".into()]))));
+        assert!(h.app().handle().shell.with(|s| s.running()));
+        std::thread::sleep(Duration::from_millis(300));
+        until("the shell at its prompt", false, Duration::from_secs(5));
+        h.app_mut().send(Msg::Term(TermMsg::Reply("sleep 2\n".into())));
+        until("sleep running in the foreground", true, Duration::from_secs(5));
+        assert_eq!(restart_hold(true, &jobs::children()), Some("the command running in the terminal finishes"));
+        until("the shell back at its prompt", false, Duration::from_secs(10));
+        assert_eq!(restart_hold(true, &jobs::children()), None);
     }
 
     #[test]
