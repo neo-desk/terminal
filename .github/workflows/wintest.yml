@@ -17,7 +17,7 @@ jobs:
       - name: Build NeoTerm and the neo command
         run: |
           cargo build
-          cargo install --git https://github.com/neo-desk/toolkit --rev 11ebed120f4e82fbf4941c27d922ab54e21523de neo-cli --locked --root "$env:RUNNER_TEMP\neo"
+          cargo install --git https://github.com/neo-desk/toolkit --rev adb675f5306ded3308ace9ec6558b8d295fdb1bd neo-cli --locked --root "$env:RUNNER_TEMP\neo"
       - name: Try it
         shell: pwsh
         run: ./wintest.ps1

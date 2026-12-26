@@ -64,11 +64,13 @@ Shot '3b-restarted'
 TypeIn 'notepad'
 Start-Sleep 8
 Tree
+Check "the restarted NeoTerm listens for neo, so notepad was typed into it" (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -ge 1)
 Check "a window program it opened does not hold a restart, so it warns: $(Says)" ((Says) -like 'On Windows, NeoTerm*')
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 
-TypeIn 'cmd /c "ping -n 20 127.0.0.1 > nul"'
+TypeIn 'cmd /c ping -n 20 127.0.0.1'
 Start-Sleep 6
+Tree
 Check "a program started through cmd is seen" ($null -eq (Says))
 Start-Sleep 20
 Check "and when it ends the warning is back" ((Says) -like 'On Windows, NeoTerm*')
