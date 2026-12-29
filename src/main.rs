@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use neo::frp::{Behavior, Mut};
 use neo::prelude::*;
 use neo::{Image, Inputs, Outputs, Reactive, Size};
-use neo_desktop::control::Commands;
+use neo_desktop::control::{Commands, Effect, Reply};
 use neo_desktop::fs::home_dir;
 use neo_desktop::reactive::Shared;
 use neo_desktop::{Desktop, DesktopMsg};
@@ -35,6 +35,8 @@ enum Msg {
     Shells(Vec<Found>),
     /// Run this one of them in place of what is running.
     Run(usize),
+    /// `terminal.status`, answered with the shell as it stands.
+    Status(Reply),
     /// The Settings entry and panel every Neo app has.
     Desktop(DesktopMsg),
 }
@@ -44,11 +46,17 @@ enum Msg {
 /// the shell, so a key binding counts only for a press it leaves alone.
 fn commands() -> Commands<Msg> {
     Commands::new("neo-terminal", "terminal")
-        .with("type", "TEXT", "Types TEXT into the shell, as if at the keyboard; end it with a new line to run it.", |a| Ok(Msg::Term(TermMsg::Reply(a.text(0)?))))
+        // What is typed runs in the shell, and what it does can't be taken back.
+        .with("type", "text: text", "Types TEXT into the shell, as if at the keyboard; end it with a new line to run it.", |a| Ok(Msg::Term(TermMsg::Reply(a.text(0)?))))
+        .effect(Effect::Outward)
+        // Ends the shell there, and any command running in it.
         .add("restart", "Starts a new shell in place of the one there, as New session does.", || Msg::Term(TermMsg::Restart))
-        .event("title", "title", "The program in the terminal set its title, or took it back; an empty title for that.")
-        .event("exited", "code", "The shell ended, with its exit code if it gave one.")
-        .event("restarted", "path", "A new shell was started, in the folder at path.")
+        .effect(Effect::Outward)
+        .query("status", "", "{title: text, shell: text, running: bool, command_running: bool, started_in: path, exit_code?: integer}", "The terminal's title, the shell chosen, whether it runs and runs a command (on Windows, not one PowerShell runs itself), the folder it started in, and how it ended if it has.", |_, reply| Ok(Msg::Status(reply)))
+        .effect(Effect::Read)
+        .event("title", "title: text", "The program in the terminal set its title, or took it back; an empty title for that.")
+        .event("exited", "code?: integer", "The shell ended, with its exit code if it gave one.")
+        .event("restarted", "path: path", "A new shell was started, in the folder at path.")
         .desktop(Msg::Desktop)
 }
 
@@ -224,6 +232,17 @@ impl Reactive for Terminal {
                 .forever();
         }
 
+        // `terminal.status`: the shell, its title and the shell chosen, as they stand.
+        let asked = io.ui.filter_map(|m| if let Msg::Status(r) = m { Some(r) } else { None });
+        let status = shell.map(|s| (s.running(), s.cwd.clone(), s.exited)).zip(&title, |s, t| (s, t)).zip(&choice.map(|c| c.running.clone()), |(s, t), name| (s, t, name));
+        shared.answer(&asked, &status, |((running, cwd, exited), title, shell)| {
+            let mut a = json!({ "title": title, "shell": shell, "running": running, "command_running": *running && jobs::command_running(), "started_in": cwd });
+            if let Some(Some(code)) = exited {
+                a["exit_code"] = json!(code);
+            }
+            a
+        });
+
         let content = shell.map(|s| s.view(Msg::Term));
         let mut out = Outputs::new(shared.with_settings(&content, "NeoTerm Settings", Msg::Desktop));
         out.title = title.clone();
@@ -303,6 +322,46 @@ mod tests {
         let run = Invocation { name: "terminal.type".into(), args: vec![json!("ls\n")] };
         assert!(matches!(c.resolve(&run), Ok(Msg::Term(TermMsg::Reply(t))) if t == "ls\n"));
         assert!(c.resolve(&Invocation::new("terminal.type")).is_err_and(|e| e.contains("needs text")));
+    }
+
+    #[test]
+    fn a_typed_command_refuses_a_bad_argument() {
+        let c = commands();
+        let e = c.resolve(&Invocation { name: "terminal.type".into(), args: vec![json!("ls"), json!("-la")] }).err().unwrap();
+        assert!(e.contains("at most 1 argument"), "{e}");
+        let e = c.resolve(&Invocation { name: "terminal.restart".into(), args: vec![json!("now")] }).err().unwrap();
+        assert!(e.contains("takes no arguments"), "{e}");
+        // A number typed is typed as its text.
+        assert!(matches!(c.resolve(&Invocation { name: "terminal.type".into(), args: vec![json!(42)] }), Ok(Msg::Term(TermMsg::Reply(t))) if t == "42"));
+    }
+
+    #[test]
+    fn every_command_says_what_it_does_and_takes_typed_arguments() {
+        for c in commands().commands() {
+            assert!(c.effect.is_some(), "{} has no effect", c.name);
+            assert!(c.params.is_some(), "{} is untyped", c.name);
+        }
+        for e in commands().events() {
+            assert!(e.params.iter().all(|p| p.ty != neo_desktop::control::Type::Any), "{} has an untyped field", e.name);
+        }
+    }
+
+    #[test]
+    fn status_answers_with_the_shell_as_it_stands() {
+        let mut h = waiting();
+        let ask = |h: &mut neo::testing::ReactiveHarness<Terminal>| {
+            let (m, answer) = h.app().handle().shared.control.with(|c| c.commands().resolve_asking(&Invocation::new("terminal.status"))).unwrap();
+            h.app_mut().send(m);
+            answer.unwrap().wait().unwrap()
+        };
+        h.app_mut().send(Msg::Term(TermMsg::Title(Some("make".into()))));
+        let got = ask(&mut h);
+        let folder = std::env::temp_dir().display().to_string();
+        assert_eq!((got["title"].clone(), got["running"].clone(), got["started_in"].clone()), (json!("make"), json!(true), json!(folder)), "{got}");
+        assert!(got["shell"].is_string() && got["command_running"].is_boolean() && got.get("exit_code").is_none(), "{got}");
+        h.app_mut().send(Msg::Term(TermMsg::Exited(Some(2))));
+        let got = ask(&mut h);
+        assert_eq!((got["running"].clone(), got["command_running"].clone(), got["exit_code"].clone()), (json!(false), json!(false), json!(2)), "{got}");
     }
 
     /// A terminal running a program that only waits, so nothing it prints
