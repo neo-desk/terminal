@@ -16,12 +16,16 @@ serde_json = "1.0.151"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
+# And on Windows, as far as it can be told.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
 [workspace]
 resolver = "3"
 members = ["xtask"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/neo-desk/terminal"
@@ -30,10 +34,10 @@ repository = "https://github.com/neo-desk/terminal"
 # once the toolkit has one).
 # To work on both side by side, see `.cargo/local.toml.example`.
 [workspace.dependencies]
-neo = { git = "https://github.com/neo-desk/toolkit", rev = "f986f398d90fb5853f09b21092e0f2d0bc09f9bc" }
-neo-theme = { git = "https://github.com/neo-desk/toolkit", rev = "f986f398d90fb5853f09b21092e0f2d0bc09f9bc" }
-neo-desktop = { git = "https://github.com/neo-desk/toolkit", rev = "f986f398d90fb5853f09b21092e0f2d0bc09f9bc" }
-neo-term = { git = "https://github.com/neo-desk/toolkit", rev = "f986f398d90fb5853f09b21092e0f2d0bc09f9bc" }
-neo-xtask = { git = "https://github.com/neo-desk/toolkit", rev = "f986f398d90fb5853f09b21092e0f2d0bc09f9bc" }
+neo = { git = "https://github.com/neo-desk/toolkit", rev = "c39638c316be5290e55a9f86bf13fad655cf0a1d" }
+neo-theme = { git = "https://github.com/neo-desk/toolkit", rev = "c39638c316be5290e55a9f86bf13fad655cf0a1d" }
+neo-desktop = { git = "https://github.com/neo-desk/toolkit", rev = "c39638c316be5290e55a9f86bf13fad655cf0a1d" }
+neo-term = { git = "https://github.com/neo-desk/toolkit", rev = "c39638c316be5290e55a9f86bf13fad655cf0a1d" }
+neo-xtask = { git = "https://github.com/neo-desk/toolkit", rev = "c39638c316be5290e55a9f86bf13fad655cf0a1d" }
 armature-render = { git = "https://github.com/mcdearman/armature", rev = "5b5d5ddea4a24aaa680a7d40f41d91f6858bd95b" }
 armature = { git = "https://github.com/mcdearman/armature", rev = "5b5d5ddea4a24aaa680a7d40f41d91f6858bd95b" }

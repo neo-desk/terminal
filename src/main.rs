@@ -55,9 +55,19 @@ fn commands() -> Commands<Msg> {
 /// What a restart waits for, if anything: a command running in the
 /// terminal, which restarting would cut short. A shell waiting at its
 /// prompt does not hold a restart, or the terminal could never be
-/// restarted while it is open. `children` are NeoTerm's own processes.
-fn restart_hold(shell_running: bool, children: &[jobs::Proc]) -> Option<&'static str> {
-    (shell_running && jobs::running_in(children)).then_some("the command running in the terminal finishes")
+/// restarted while it is open.
+fn restart_hold(shell_running: bool, command_running: bool) -> Option<&'static str> {
+    (shell_running && command_running).then_some("the command running in the terminal finishes")
+}
+
+/// Said before a restart on Windows, where a command can run unseen.
+const WINDOWS_WARNING: &str = "On Windows, NeoTerm can't always tell whether a command is still running in its terminal, and restarting would stop it.";
+
+/// What a restart warns of, if anything: on Windows (`windows`), while the
+/// shell runs and no command is seen that the restart waits for (`held`),
+/// since PowerShell's own commands and those inside WSL can't be seen.
+fn restart_warning(windows: bool, shell_running: bool, held: bool) -> Option<&'static str> {
+    (windows && shell_running && !held).then_some(WINDOWS_WARNING)
 }
 
 /// A shell this computer has, with its icon where it has one.
@@ -200,9 +210,18 @@ impl Reactive for Terminal {
 
         // A restart from NeoToolbox, or after an update, waits while a
         // command runs in the terminal; looked at as often as the settings.
+        // On Windows, where some can't be seen, it warns while none is.
         {
             let shell = shell.clone();
-            shared.poll.listen(move |()| neo_desktop::update::hold_restart(restart_hold(shell.with(Shell::running), &jobs::children()))).forever();
+            shared
+                .poll
+                .listen(move |()| {
+                    let running = shell.with(Shell::running);
+                    let hold = restart_hold(running, running && jobs::command_running());
+                    neo_desktop::update::hold_restart(hold);
+                    neo_desktop::update::warn_restart(restart_warning(cfg!(windows), running, hold.is_some()));
+                })
+                .forever();
         }
 
         let content = shell.map(|s| s.view(Msg::Term));
@@ -336,11 +355,17 @@ mod tests {
 
     #[test]
     fn a_restart_waits_while_a_command_runs_in_the_terminal() {
-        let shell = |foreground| jobs::Proc { pid: 40, group: 40, session_leader: true, foreground: Some(foreground), prompt: 40 };
-        assert_eq!(restart_hold(true, &[shell(40)]), None, "a shell at its prompt does not hold a restart");
-        assert_eq!(restart_hold(true, &[shell(41)]), Some("the command running in the terminal finishes"));
-        assert_eq!(restart_hold(true, &[]), None);
-        assert_eq!(restart_hold(false, &[shell(41)]), None, "nothing is running once the shell has ended");
+        assert_eq!(restart_hold(true, false), None, "a shell at its prompt does not hold a restart");
+        assert_eq!(restart_hold(true, true), Some("the command running in the terminal finishes"));
+        assert_eq!(restart_hold(false, true), None, "nothing is running once the shell has ended");
+    }
+
+    #[test]
+    fn on_windows_a_restart_warns_unless_it_waits_for_a_command_it_sees() {
+        assert_eq!(restart_warning(true, true, false), Some(WINDOWS_WARNING), "nothing seen running, which is not to say nothing is");
+        assert_eq!(restart_warning(true, true, true), None, "a command it sees: it waits for it instead");
+        assert_eq!(restart_warning(true, false, false), None, "the shell has ended: nothing to stop");
+        assert_eq!(restart_warning(false, true, false), None, "Linux and macOS can tell");
     }
 
     /// A real shell, with job control, running a real command: it is seen
@@ -362,9 +387,9 @@ mod tests {
         until("the shell at its prompt", false, Duration::from_secs(5));
         h.app_mut().send(Msg::Term(TermMsg::Reply("sleep 2\n".into())));
         until("sleep running in the foreground", true, Duration::from_secs(5));
-        assert_eq!(restart_hold(true, &jobs::children()), Some("the command running in the terminal finishes"));
+        assert_eq!(restart_hold(true, jobs::command_running()), Some("the command running in the terminal finishes"));
         until("the shell back at its prompt", false, Duration::from_secs(10));
-        assert_eq!(restart_hold(true, &jobs::children()), None);
+        assert_eq!(restart_hold(true, jobs::command_running()), None);
     }
 
     #[test]
